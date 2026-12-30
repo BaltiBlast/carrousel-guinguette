@@ -682,7 +682,8 @@
 .admin-reservation-priority h2 { font-size: var(--font-size-xl); }
 .admin-reservation-priority p:last-child { margin-top: var(--space-1); color: var(--color-text-muted); }
 .admin-reservation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); margin-top: var(--space-8); }
-.admin-reservation-toolbar > p { color: var(--color-text-muted); font-size: var(--font-size-sm); }
+.admin-reservation-toolbar { flex-wrap: wrap; }
+[data-reservation-filter-status] { margin-top: var(--space-4); color: var(--color-text-muted); font-size: var(--font-size-sm); }
 .admin-reservation-tabs span { display: inline-grid; min-width: 1.4rem; place-items: center; padding-inline: 0.35rem; margin-left: var(--space-1); border-radius: var(--radius-pill); background: rgb(0 0 0 / 8%); font-size: var(--font-size-xs); }
 .admin-reservation-tabs button[aria-pressed="true"] span { background: rgb(255 255 255 / 20%); }
 .admin-reservation-events { display: grid; gap: var(--space-5); margin-top: var(--space-5); }

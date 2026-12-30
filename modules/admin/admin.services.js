@@ -472,13 +472,16 @@ export async function getReservationsAdminPageData(user, options = {}) {
 
       return {
         ...presentedEvent,
+        startTime: new Date(event.startsAt).getTime(),
+        endTime: new Date(event.endsAt).getTime(),
         capacity,
         confirmedSeats,
         pendingSeats,
         remainingSeats: Math.max(0, capacity - reservedSeats),
         overCapacity: Math.max(0, reservedSeats - capacity),
         checkInEnabled: reservations.some(({ status }) => status === "accepted"),
-        reservations: reservations.map((reservation) => ({
+        reservations: [...reservations.filter(({ status }) => status === "pending").reverse(),
+          ...reservations.filter(({ status }) => status !== "pending")].map((reservation) => ({
           ...reservation,
           projectedOverflow: reservation.status === "rejected"
             ? Math.max(0, reservedSeats + reservation.seats - capacity)
