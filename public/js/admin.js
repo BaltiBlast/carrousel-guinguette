@@ -35,40 +35,72 @@ if (reservationDialog) {
 
 if (reservationFilterGroup) {
   const buttons = [...reservationFilterGroup.querySelectorAll("[data-reservation-filter]")];
-  const reservations = [...document.querySelectorAll("[data-reservation-status]")];
-  const events = [...document.querySelectorAll("[data-reservation-event]")];
-  const status = reservationFilterGroup.querySelector("[data-reservation-filter-status]");
+  const periods = reservationFilterGroup.querySelector("[data-reservation-periods]");
+  const status = document.querySelector("[data-reservation-filter-status]");
   const empty = document.querySelector("[data-reservation-filter-empty]");
+  const events = [...document.querySelectorAll("[data-reservation-event]")].map((element) => ({
+    element,
+    start: Number(element.dataset.start),
+    end: Number(element.dataset.end),
+    cards: [...element.querySelectorAll("[data-reservation-status]")],
+    oldest: Number(element.querySelector('[data-reservation-status="pending"]')?.dataset.created),
+  }));
+  let selected = "pending";
+  let period = "upcoming";
 
-  function filterReservations(selectedButton) {
-    const selectedStatus = selectedButton.dataset.reservationFilter;
-    let visibleCount = 0;
+  function filterReservations(target = null) {
+    const pending = selected === "pending";
+    periods.hidden = pending;
+    const now = Date.now();
+    const counts = { pending: 0, accepted: 0, rejected: 0, cancelled: 0 };
+    events.sort((a, b) => {
+      if (pending) return (a.oldest || Infinity) - (b.oldest || Infinity);
+      if ((a.end < now) !== (b.end < now)) return a.end < now ? 1 : -1;
+      return a.end < now ? b.start - a.start : a.start - b.start;
+    });
 
-    buttons.forEach((button) => button.setAttribute("aria-pressed", String(button === selectedButton)));
-    reservations.forEach((reservation) => {
-      const visible = selectedStatus === "all" || reservation.dataset.reservationStatus === selectedStatus;
-      reservation.hidden = !visible;
-      visibleCount += Number(visible);
-    });
-    events.forEach((event) => {
-      event.hidden = !event.querySelector("[data-reservation-status]:not([hidden])");
-    });
-    const firstVisibleEvent = events.find((event) => !event.hidden);
-    if (firstVisibleEvent && !events.some((event) => !event.hidden && event.open)) firstVisibleEvent.open = true;
-    empty.hidden = visibleCount !== 0;
-    const labels = { pending: "à traiter", accepted: "confirmée", rejected: "refusée", cancelled: "annulée" };
-    const plural = visibleCount === 1 ? "" : "s";
-    status.textContent = `${visibleCount} réservation${plural} ${labels[selectedStatus]}${plural}.`;
+    for (const { element, end, cards } of events) {
+      const inPeriod = pending || period === "all" || (end < now ? "past" : "upcoming") === period;
+      element.hidden = true;
+      element.open = false;
+      for (const card of cards) {
+        const type = card.dataset.reservationStatus;
+        if (type === "pending" || inPeriod) counts[type]++;
+        card.hidden = !inPeriod || type !== selected;
+        if (!card.hidden) element.hidden = false;
+      }
+      if (!element.hidden) empty.before(element);
+    }
+
+    for (const button of buttons) {
+      const type = button.dataset.reservationFilter;
+      button.setAttribute("aria-pressed", String(type === selected));
+      button.querySelector("span").textContent = counts[type];
+    }
+    for (const button of periods.querySelectorAll("[data-period]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.period === period));
+    }
+    const first = events.find(({ element }) => !element.hidden)?.element;
+    if (target?.matches("[data-reservation-event]:not([hidden])")) target.open = true;
+    else if (first) first.open = true;
+    const count = counts[selected];
+    empty.hidden = count > 0;
+    const plural = count > 1 ? "s" : "";
+    const labels = { accepted: "confirmée", rejected: "refusée", cancelled: "annulée" };
+    status.textContent = pending
+      ? `${count} demande${plural} à traiter.`
+      : `${count} réservation${plural} ${labels[selected]}${plural}.`;
   }
 
   reservationFilterGroup.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-reservation-filter]");
-    if (button) filterReservations(button);
+    const button = event.target.closest("[data-reservation-filter], [data-period]");
+    if (!button || button.getAttribute("aria-pressed") === "true") return;
+    if (button.dataset.period) period = button.dataset.period;
+    else selected = button.dataset.reservationFilter;
+    filterReservations();
   });
 
-  const targetedEvent = window.location.hash ? document.querySelector(window.location.hash) : null;
-  if (targetedEvent?.matches("[data-reservation-event]")) targetedEvent.open = true;
-  filterReservations(buttons.find((button) => button.dataset.reservationFilter === "pending"));
+  filterReservations(document.getElementById(window.location.hash.slice(1)));
 }
 
 const checkIn = document.querySelector("[data-checkin]");

@@ -30,20 +30,28 @@
         <button type="button" data-reservation-filter="rejected" aria-pressed="false">Refusées <span><%= counts.rejected %></span></button>
         <button type="button" data-reservation-filter="cancelled" aria-pressed="false">Annulées <span><%= counts.cancelled %></span></button>
       </div>
-      <p data-reservation-filter-status role="status"><%= counts.pending %> demande<%= counts.pending > 1 ? 's' : '' %> à traiter.</p>
+      <div hidden data-reservation-periods>
+        <div class="admin-filters" role="group" aria-label="Période des événements">
+          <button type="button" data-period="upcoming" aria-pressed="true">À venir</button>
+          <button type="button" data-period="past" aria-pressed="false">Passés</button>
+          <button type="button" data-period="all" aria-pressed="false">Tous</button>
+        </div>
+      </div>
     </div>
+    <p data-reservation-filter-status role="status"></p>
 
     <div class="admin-reservation-events">
-      <% if (!events.length) { %><p class="admin-reviews__empty">Aucun événement ne possède de réservation.</p><% } %>
       <% events.forEach((event, eventIndex) => { %>
-        <details class="admin-reservation-event" id="reservations-<%= event.slug %>" name="reservation-events" data-reservation-event <%= eventIndex === 0 ? 'open' : '' %>>
+        <details class="admin-reservation-event" id="reservations-<%= event.slug %>" name="reservation-events" data-reservation-event
+          data-start="<%= event.startTime %>" data-end="<%= event.endTime %>" <%= eventIndex === 0 ? 'open' : '' %>>
           <summary class="admin-reservation-event__summary">
             <div>
               <p class="admin-content__eyebrow"><%= event.formattedStart %></p>
               <h2><%= event.title %></h2>
             </div>
             <div class="admin-reservation-event__summary-counts">
-              <span><strong><%= event.reservations.filter(({ status }) => status === 'pending').length %></strong> à traiter</span>
+              <% const pending = event.reservations.filter(({ status }) => status === 'pending').length; %>
+              <% if (pending) { %><span><strong><%= pending %></strong> à traiter</span><% } %>
             </div>
           </summary>
           <div class="admin-reservation-event__body">
@@ -58,7 +66,7 @@
 
             <div class="admin-reservation-list">
             <% event.reservations.forEach((reservation) => { %>
-              <article class="admin-reservation" data-reservation-status="<%= reservation.status %>">
+              <article class="admin-reservation" data-reservation-status="<%= reservation.status %>" data-created="<%= new Date(reservation.createdAt).getTime() %>">
                 <header class="admin-reservation__header">
                   <div><h3><%= reservation.name %></h3><p><%= reservation.source === 'admin' ? 'Ajoutée manuellement' : 'Demande reçue' %> le <%= reservation.requestedAt %></p></div>
                   <% if (reservation.status !== 'pending') { %><span class="admin-reservation__badge admin-reservation__badge--<%= reservation.status %>"><%= reservation.statusLabel %></span><% } %>
