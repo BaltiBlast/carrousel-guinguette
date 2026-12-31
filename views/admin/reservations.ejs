@@ -78,19 +78,11 @@
                 </dl>
                 <% if (reservation.rejectionReason) { %><div class="admin-reservation__reason"><strong>Motif du refus</strong><p><%= reservation.rejectionReason %></p></div><% } %>
                 <div class="admin-reservation__actions">
+                  <button type="button" class="button button--outline" data-edit-reservation="<%= reservation.id %>"
+                    data-fields="<%= JSON.stringify({ eventId: event.id, eventLabel: event.title + " - " + event.formattedStart, remaining: event.remainingSeats, status: reservation.status, name: reservation.name, seats: reservation.seats, email: reservation.email, phone: reservation.phone }) %>">Modifier</button>
                   <% if (reservation.status === 'pending') { %>
                     <form action="/admin/reservations/<%= reservation.id %>/statut" method="post"><input type="hidden" name="status" value="accepted" /><button class="button" type="submit">Accepter la réservation</button></form>
                     <form action="/admin/reservations/<%= reservation.id %>/statut" method="post" data-confirm="Refuser la réservation de <%= reservation.name %> ?"><input type="hidden" name="status" value="rejected" /><button class="admin-reservation__text-action" type="submit">Refuser</button></form>
-                  <% } else if (reservation.status === 'accepted') { %>
-                    <form action="/admin/reservations/<%= reservation.id %>/statut" method="post" data-confirm="Confirmer l’annulation de la réservation de <%= reservation.name %> ?<%= reservation.email ? ' Un e-mail lui sera envoyé.' : '' %>"><input type="hidden" name="status" value="cancelled" /><button class="admin-reservation__text-action" type="submit">Annuler la réservation</button></form>
-                  <% } else if (reservation.status === 'rejected' && reservation.projectedOverflow) { %>
-                    <form action="/admin/reservations/<%= reservation.id %>/statut" method="post" data-confirm="Il n’y a plus assez de places. Cette modification créera un surplus de <%= reservation.projectedOverflow %> personne<%= reservation.projectedOverflow > 1 ? 's' : '' %>. Voulez-vous accepter ce surplus ?">
-                      <input type="hidden" name="status" value="pending" />
-                      <input type="hidden" name="allowOverflow" value="true" />
-                      <button class="admin-reservation__text-action" type="submit">Modifier cette décision</button>
-                    </form>
-                  <% } else { %>
-                    <form action="/admin/reservations/<%= reservation.id %>/statut" method="post"><input type="hidden" name="status" value="pending" /><button class="admin-reservation__text-action" type="submit">Modifier cette décision</button></form>
                   <% } %>
                 </div>
               </article>
@@ -102,21 +94,40 @@
       <p class="admin-reservation-filter-empty" data-reservation-filter-empty hidden>Aucune réservation dans cette rubrique.</p>
     </div>
 
-    <dialog class="admin-reservation-dialog" data-reservation-dialog <%= reservationError ? 'data-open' : '' %>>
+    <dialog class="admin-reservation-dialog" data-reservation-dialog data-editing-id="<%= editingId %>" <%= reservationError ? 'data-open' : '' %>>
       <form class="admin-reservation-dialog__form" action="/admin/reservations" method="post">
         <div class="admin-reservation-dialog__header">
           <div>
-            <p class="admin-content__eyebrow">Réservation téléphonique</p>
+            <p class="admin-content__eyebrow">Gestion des réservations</p>
             <h2>Ajouter une réservation</h2>
           </div>
           <button class="admin-reservation-dialog__close" type="button" data-close-reservation-dialog aria-label="Fermer">×</button>
         </div>
 
-        <p>Cette réservation sera immédiatement considérée comme confirmée.</p>
+        <p data-reservation-info>Cette réservation sera immédiatement considérée comme confirmée.</p>
         <% if (reservationError) { %><p class="admin-form__error" role="alert"><%= reservationError %></p><% } %>
         <% if (!reservationEventOptions.length) { %><p class="admin-form__error" role="status">Aucun événement à venir n’est disponible. Créez ou modifiez d’abord un événement.</p><% } %>
 
-        <div class="admin-reservation-dialog__fields">
+        <section class="admin-reservation-dialog__fields">
+          <h3 class="admin-content__eyebrow admin-reservation-dialog__wide">Coordonnées</h3>
+          <div class="admin-field admin-reservation-dialog__wide">
+            <label for="manual-reservation-name">Nom et prénom *</label>
+            <input id="manual-reservation-name" name="name" type="text" minlength="2" maxlength="100" autocomplete="name" value="<%= reservationForm.name || '' %>" required />
+          </div>
+          <div class="admin-field">
+            <label for="manual-reservation-phone">Téléphone</label>
+            <input id="manual-reservation-phone" name="phone" type="tel" maxlength="30" autocomplete="tel" value="<%= reservationForm.phone || '' %>" />
+            <small>Facultatif.</small>
+          </div>
+          <div class="admin-field">
+            <label for="manual-reservation-email">Adresse e-mail</label>
+            <input id="manual-reservation-email" name="email" type="email" maxlength="254" autocomplete="email" value="<%= reservationForm.email || '' %>" />
+            <small data-email-info>Aucun e-mail ne sera envoyé automatiquement.</small>
+          </div>
+        </section>
+
+        <section class="admin-reservation-dialog__fields">
+          <h3 class="admin-content__eyebrow admin-reservation-dialog__wide">Réservation</h3>
           <div class="admin-field admin-reservation-dialog__wide">
             <label for="manual-reservation-event">Événement *</label>
             <select id="manual-reservation-event" name="eventId" required data-reservation-event-select>
@@ -126,26 +137,19 @@
               <% }) %>
             </select>
           </div>
-          <div class="admin-field admin-reservation-dialog__wide">
-            <label for="manual-reservation-name">Nom et prénom *</label>
-            <input id="manual-reservation-name" name="name" type="text" minlength="2" maxlength="100" autocomplete="name" value="<%= reservationForm.name || '' %>" required />
-          </div>
           <div class="admin-field">
             <label for="manual-reservation-seats">Nombre de personnes *</label>
             <input id="manual-reservation-seats" name="seats" type="number" min="1" max="10000" value="<%= reservationForm.seats || 1 %>" required data-reservation-seats />
             <small data-reservation-seats-help>Sélectionnez d’abord un événement.</small>
           </div>
-          <div class="admin-field">
-            <label for="manual-reservation-phone">Téléphone</label>
-            <input id="manual-reservation-phone" name="phone" type="tel" maxlength="30" autocomplete="tel" value="<%= reservationForm.phone || '' %>" />
-            <small>Facultatif.</small>
+          <div data-status-field hidden>
+            <div class="admin-field">
+              <label for="reservation-status">Statut</label>
+              <select id="reservation-status" name="nextStatus" disabled data-retry="<%= reservationForm.nextStatus || '' %>"></select>
+            </div>
+            <input type="hidden" name="allowOverflow" value="false" />
           </div>
-          <div class="admin-field admin-reservation-dialog__wide">
-            <label for="manual-reservation-email">Adresse e-mail</label>
-            <input id="manual-reservation-email" name="email" type="email" maxlength="254" autocomplete="email" value="<%= reservationForm.email || '' %>" />
-            <small>Aucun e-mail ne sera envoyé automatiquement.</small>
-          </div>
-        </div>
+        </section>
 
         <div class="admin-reservation-dialog__actions">
           <button class="button button--outline" type="button" data-close-reservation-dialog>Annuler</button>

@@ -42,9 +42,17 @@ class Reservation extends CoreMapper {
     }
   }
 
-  updateReservationStatusById(reservationId, currentStatus, status) {
+  updateReservationById({ _id, updatedAt, status, eventId, seats }, fields) {
     return this.model.findOneAndUpdate(
-      { _id: reservationId, status: currentStatus },
+      { _id, updatedAt, status, eventId, seats },
+      { $set: fields },
+      { returnDocument: "after", runValidators: true },
+    );
+  }
+
+  updateReservationStatusById(reservationId, currentStatus, status, snapshot) {
+    return this.model.findOneAndUpdate(
+      { _id: reservationId, status: currentStatus, eventId: snapshot.eventId, seats: snapshot.seats },
       { status, ...(["rejected", "cancelled"].includes(status) ? { checkedIn: false, attendeeCount: 0 } : {}) },
       { returnDocument: "after", runValidators: true },
     );
