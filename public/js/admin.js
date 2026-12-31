@@ -7,21 +7,84 @@ if (reservationDialog) {
   const eventSelect = reservationDialog.querySelector("[data-reservation-event-select]");
   const seatsInput = reservationDialog.querySelector("[data-reservation-seats]");
   const seatsHelp = reservationDialog.querySelector("[data-reservation-seats-help]");
+  const form = reservationDialog.querySelector("form");
+  const submit = form.querySelector('[type="submit"]');
+  let original = null;
+  const statusSelect = form.elements.namedItem("nextStatus");
+  const statusLabels = { accepted: "Confirmée", rejected: "Refusée", cancelled: "Annulée", pending: "En attente" };
+  let overflow = 0;
 
   function updateReservationSeatLimit() {
-    const remainingSeats = Number(eventSelect.selectedOptions[0]?.dataset.remainingSeats);
+    const available = Number(eventSelect.selectedOptions[0]?.dataset.remainingSeats);
+    const held = ["pending", "accepted"].includes(original?.status) && original.eventId === eventSelect.value;
+    const remainingSeats = available + (held ? original.seats : 0);
+    const status = statusSelect.disabled ? "pending" : statusSelect.value;
+    const cancelling = original?.status === "accepted" && status === "cancelled";
+    form.querySelector("[data-email-info]").textContent = cancelling
+      ? "Un e-mail d’annulation sera envoyé si une adresse est renseignée."
+      : "Aucun e-mail ne sera envoyé automatiquement.";
+    overflow = 0;
+    if (["rejected", "cancelled"].includes(status)) {
+      seatsInput.max = "10000";
+      seatsHelp.textContent = "Cette réservation ne bloque aucune place.";
+      return;
+    }
     if (!Number.isInteger(remainingSeats)) {
       seatsInput.max = "10000";
       seatsHelp.textContent = "Sélectionnez d’abord un événement.";
       return;
     }
-    seatsInput.max = String(Math.max(1, remainingSeats));
+    const canOverflow = original?.status === "rejected" && status === "pending";
+    seatsInput.max = canOverflow ? "10000" : String(Math.max(1, remainingSeats));
+    if (canOverflow && seatsInput.valueAsNumber > available) {
+      overflow = seatsInput.valueAsNumber - available;
+      seatsHelp.textContent = `Dépassement de capacité de ${overflow} place(s) à confirmer.`;
+      return;
+    }
     seatsHelp.textContent = remainingSeats
       ? `${remainingSeats} place${remainingSeats > 1 ? "s" : ""} disponible${remainingSeats > 1 ? "s" : ""}.`
       : "Cet événement est complet.";
   }
 
-  document.querySelector("[data-open-reservation-dialog]")?.addEventListener("click", () => reservationDialog.showModal());
+  const editButtons = [...document.querySelectorAll("[data-edit-reservation]")];
+  function openReservation(button, retry = false) {
+    original = button ? JSON.parse(button.dataset.fields) : null;
+    eventSelect.querySelector("[data-past]")?.remove();
+    if (original && ![...eventSelect.options].some(option => option.value === original.eventId)) {
+      const option = new Option(original.eventLabel, original.eventId);
+      option.dataset.past = "true";
+      option.dataset.remainingSeats = original.remaining;
+      eventSelect.add(option);
+      if (retry && !eventSelect.value) eventSelect.value = original.eventId;
+    }
+    submit.disabled = eventSelect.options.length < 2;
+    statusSelect.replaceChildren();
+    statusSelect.disabled = !original || original.status === "pending";
+    form.querySelector("[data-status-field]").hidden = statusSelect.disabled;
+    if (!statusSelect.disabled) {
+      const next = original.status === "accepted" ? "cancelled" : "pending";
+      for (const value of [original.status, next]) {
+        statusSelect.add(new Option(statusLabels[value], value));
+      }
+      if (retry && statusSelect.dataset.retry === next) statusSelect.value = next;
+    }
+    form.action = button ? `/admin/reservations/${button.dataset.editReservation}/modifier` : "/admin/reservations";
+    form.querySelector("h2").textContent = button ? "Modifier la réservation" : "Ajouter une réservation";
+    form.querySelector("[data-reservation-info]").textContent = button
+      ? "Modifiez les informations de la réservation."
+      : "Cette réservation sera immédiatement considérée comme confirmée.";
+    submit.textContent = button ? "Enregistrer les modifications" : "Ajouter et confirmer";
+    if (!retry) {
+      form.querySelector('[role="alert"]')?.remove();
+      for (const key of ["eventId", "name", "seats", "phone", "email"]) {
+        form.elements.namedItem(key).value = original?.[key] ?? (key === "seats" ? 1 : "");
+      }
+    }
+    updateReservationSeatLimit();
+    reservationDialog.showModal();
+  }
+  editButtons.forEach(button => button.addEventListener("click", () => openReservation(button)));
+  document.querySelector("[data-open-reservation-dialog]")?.addEventListener("click", () => openReservation());
   reservationDialog.querySelectorAll("[data-close-reservation-dialog]").forEach((button) => {
     button.addEventListener("click", () => reservationDialog.close());
   });
@@ -29,8 +92,30 @@ if (reservationDialog) {
     if (event.target === reservationDialog) reservationDialog.close();
   });
   eventSelect.addEventListener("change", updateReservationSeatLimit);
-  updateReservationSeatLimit();
-  if (reservationDialog.hasAttribute("data-open")) reservationDialog.showModal();
+  statusSelect.addEventListener("change", updateReservationSeatLimit);
+  seatsInput.addEventListener("input", updateReservationSeatLimit);
+  form.addEventListener("submit", event => {
+    updateReservationSeatLimit();
+    form.elements.namedItem("allowOverflow").value = "false";
+    if (original?.status === "accepted" && statusSelect.value === "cancelled") {
+      const email = form.elements.namedItem("email").value.trim();
+      if (!window.confirm("Confirmer l’annulation de la réservation ?" + (email ? ` Un e-mail sera envoyé à ${email}.` : ""))) event.preventDefault();
+    }
+    if (overflow) {
+      if (!window.confirm(`La capacité sera dépassée de ${overflow} place(s). Accepter ce surplus ?`)) event.preventDefault();
+      else form.elements.namedItem("allowOverflow").value = "true";
+    }
+  });
+  if (reservationDialog.hasAttribute("data-open")) {
+    const id = reservationDialog.dataset.editingId;
+    const button = editButtons.find(item => item.dataset.editReservation === id);
+    openReservation(button, true);
+    if (id && !button) {
+      form.querySelector("h2").textContent = "Réservation introuvable";
+      form.querySelector("[data-reservation-info]").textContent = "";
+      submit.disabled = true;
+    }
+  }
 }
 
 if (reservationFilterGroup) {
@@ -45,7 +130,8 @@ if (reservationFilterGroup) {
     cards: [...element.querySelectorAll("[data-reservation-status]")],
     oldest: Number(element.querySelector('[data-reservation-status="pending"]')?.dataset.created),
   }));
-  let selected = "pending";
+  const requestedStatus = new URLSearchParams(location.search).get("status");
+  let selected = buttons.some(button => button.dataset.reservationFilter === requestedStatus) ? requestedStatus : "pending";
   let period = "upcoming";
 
   function filterReservations(target = null) {

@@ -481,12 +481,7 @@ export async function getReservationsAdminPageData(user, options = {}) {
         overCapacity: Math.max(0, reservedSeats - capacity),
         checkInEnabled: reservations.some(({ status }) => status === "accepted"),
         reservations: [...reservations.filter(({ status }) => status === "pending").reverse(),
-          ...reservations.filter(({ status }) => status !== "pending")].map((reservation) => ({
-          ...reservation,
-          projectedOverflow: reservation.status === "rejected"
-            ? Math.max(0, reservedSeats + reservation.seats - capacity)
-            : 0,
-        })),
+          ...reservations.filter(({ status }) => status !== "pending")],
       };
     });
   const reservations = events.flatMap((event) => event.reservations);
@@ -499,6 +494,7 @@ export async function getReservationsAdminPageData(user, options = {}) {
     description: "Consultez et traitez les demandes de réservation par événement.",
     message: options.message || null,
     reservationForm: options.reservationForm || {},
+    editingId: options.editingId || null,
     reservationError: options.reservationError || null,
     reservationEventOptions: storedEvents
       .filter(({ endsAt }) => new Date(endsAt) >= new Date())
@@ -525,8 +521,8 @@ export class ReservationValidationError extends Error {
   }
 }
 
-export async function createManualReservation(input, actor) {
-  const eventId = typeof input.eventId === "string" ? input.eventId.trim() : "";
+async function validateReservation(input, current = null) {
+  const eventId = typeof input.eventId === "string" ? input.eventId.trim().toLowerCase() : "";
   const name = typeof input.name === "string" ? input.name.trim() : "";
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
   const phone = typeof input.phone === "string" ? input.phone.trim() : "";
@@ -540,10 +536,65 @@ export async function createManualReservation(input, actor) {
 
   const event = await EventMapper.findEventById(eventId);
   if (!event) throw new ReservationValidationError("L’événement sélectionné est introuvable.", 404);
-  if (new Date(event.endsAt) < new Date()) throw new ReservationValidationError("Cet événement est terminé.", 409);
-  if (email && await ReservationMapper.findReservationByEventAndEmail(eventId, email)) {
+  if (new Date(event.endsAt) < new Date() && String(current?.eventId) !== eventId) {
+    throw new ReservationValidationError("Cet événement est terminé.", 409);
+  }
+  const duplicate = email && await ReservationMapper.findReservationByEventAndEmail(eventId, email);
+  if (duplicate && (!current || String(duplicate._id) !== String(current._id))) {
     throw new ReservationValidationError("Une réservation existe déjà pour cet événement avec cette adresse e-mail.", 409);
   }
+  return { event, eventId, name, email: email || null, phone: phone || null, seats };
+}
+
+export async function updateReservation(id, input) {
+  const current = /^[a-f\d]{24}$/i.test(id) && await ReservationMapper.findReservationById(id);
+  if (!current) throw new ReservationValidationError("Réservation introuvable.", 404);
+  const { event, ...fields } = await validateReservation(input, current);
+  const transfer = fields.eventId !== String(current.eventId);
+  if (current.checkedIn && transfer) {
+    throw new ReservationValidationError("Retirez le pointage avant de changer d’événement.", 409);
+  }
+  if (current.checkedIn && fields.seats < current.attendeeCount) {
+    throw new ReservationValidationError("Le nombre de personnes est inférieur au nombre de présences enregistrées.", 409);
+  }
+
+  const status = input.nextStatus ?? current.status;
+  const changed = status !== current.status;
+  if (changed && (current.status === "pending" || !isReservationStatusTransitionAllowed(current.status, status))) {
+    throw new ReservationValidationError("Ce changement de statut n’est pas autorisé.");
+  }
+  if (changed) fields.status = status;
+  if (changed && status === "cancelled") {
+    fields.checkedIn = false;
+    fields.attendeeCount = 0;
+  }
+
+  const previous = ["pending", "accepted"].includes(current.status) ? current.seats : 0;
+  const required = ["pending", "accepted"].includes(status) ? fields.seats : 0;
+  const extra = Math.max(0, required - (transfer ? 0 : previous));
+  const release = Math.max(0, previous - (transfer ? 0 : required));
+  if (extra && !await EventMapper.reserveSeats(fields.eventId, extra)) {
+    const confirmed = current.status === "rejected" && status === "pending" && input.allowOverflow === "true";
+    if (!confirmed || !await EventMapper.reserveSeatsWithOverflow(fields.eventId, extra)) {
+      throw new ReservationValidationError("Il ne reste pas assez de places pour cette modification.", 409);
+    }
+  }
+  let updated;
+  try {
+    updated = await ReservationMapper.updateReservationById(current, fields);
+    if (!updated) throw new ReservationValidationError("La réservation a changé. Rechargez la page.", 409);
+  } catch (error) {
+    if (extra > 0) await EventMapper.releaseSeats(fields.eventId, extra);
+    if (error?.code === 11000) throw new ReservationValidationError("Cette adresse e-mail est déjà utilisée pour cet événement.", 409);
+    throw error;
+  }
+  if (release) await EventMapper.releaseSeats(current.eventId, release);
+  if (changed) await notifyReservationStatus(current, updated, status);
+  return { eventSlug: event.slug, status };
+}
+
+export async function createManualReservation(input, actor) {
+  const { event, eventId, name, email, phone, seats } = await validateReservation(input);
 
   const reservedEvent = await EventMapper.reserveSeats(eventId, seats);
   if (!reservedEvent) {
@@ -642,13 +693,18 @@ export async function updateReservationStatus(reservationId, status, allowOverfl
     let event = await EventMapper.reserveSeats(reservation.eventId, reservation.seats);
     if (!event && allowOverflow) event = await EventMapper.reserveSeatsWithOverflow(reservation.eventId, reservation.seats);
     if (!event) throw new EventValidationError("Il ne reste pas assez de places pour réactiver cette réservation.");
-    updated = await ReservationMapper.updateReservationStatusById(reservationId, reservation.status, status);
+    updated = await ReservationMapper.updateReservationStatusById(reservationId, reservation.status, status, reservation);
     if (!updated) await EventMapper.releaseSeats(reservation.eventId, reservation.seats);
   } else {
-    updated = await ReservationMapper.updateReservationStatusById(reservationId, reservation.status, status);
+    updated = await ReservationMapper.updateReservationStatusById(reservationId, reservation.status, status, reservation);
     if (updated && wasReserved && !willBeReserved) await EventMapper.releaseSeats(reservation.eventId, reservation.seats);
   }
 
+  await notifyReservationStatus(reservation, updated, status);
+  return updated;
+}
+
+async function notifyReservationStatus(reservation, updated, status) {
   if (updated?.email && status === "accepted") {
     try {
       const event = await EventMapper.findEventById(updated.eventId);
@@ -669,7 +725,6 @@ export async function updateReservationStatus(reservationId, status, allowOverfl
     }
   }
 
-  return updated;
 }
 
 export async function updateReservationCheckIn(reservationId, input) {

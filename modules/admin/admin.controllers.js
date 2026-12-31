@@ -128,19 +128,24 @@ export async function showEvents(req, res, next) {
 
 export async function showReservations(req, res, next) {
   try {
-    const message = req.query.action === "created" ? "La réservation a été ajoutée et confirmée." : null;
+    const message = req.query.action === "created" ? "La réservation a été ajoutée et confirmée."
+      : req.query.action === "updated" ? "La réservation a été modifiée." : null;
     return res.render("admin/reservations", await service.getReservationsAdminPageData(req.adminUser, { message }));
   } catch (error) { return next(error); }
 }
 
-export async function createReservation(req, res, next) {
+export async function saveReservation(req, res, next) {
+  const id = req.params.reservationId;
   try {
-    const reservation = await service.createManualReservation(req.body, req.adminUser);
-    return res.redirect(303, `/admin/reservations?action=created#reservations-${reservation.eventSlug}`);
+    const reservation = id ? await service.updateReservation(id, req.body)
+      : await service.createManualReservation(req.body, req.adminUser);
+    const action = id ? `updated&status=${reservation.status}` : "created";
+    return res.redirect(303, `/admin/reservations?action=${action}#reservations-${reservation.eventSlug}`);
   } catch (error) {
     if (error instanceof service.ReservationValidationError) {
       const pageData = await service.getReservationsAdminPageData(req.adminUser, {
         reservationForm: req.body,
+        editingId: id,
         reservationError: error.message,
       });
       return res.status(error.statusCode).render("admin/reservations", pageData);
